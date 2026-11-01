@@ -1,7 +1,7 @@
-import { Modal, TFile, ItemView, WorkspaceLeaf, MarkdownRenderer, Component, setIcon } from "obsidian";
+import { Modal, TFile, ItemView, WorkspaceLeaf, MarkdownRenderer, Component, setIcon, FuzzySuggestModal, Setting } from "obsidian";
 import { SaveHistoryPlugin, type GroupByMode } from "./main";
-import { listSnapshotsForFile, readSnapshotContent, deleteSnapshotFile, updateSnapshotLabel, toggleSnapshotFavorite, savePreRestoreBackup, ensureExportDir, getExportFolderPath, searchSnapshots, createSearchRegex } from "./storage";
-import type { SnapshotRecord, SearchMatch } from "./storage";
+import { listSnapshotsForFile, readSnapshotContent, deleteSnapshotFile, updateSnapshotLabel, toggleSnapshotFavorite, savePreRestoreBackup, ensureExportDir, getExportFolderPath, searchSnapshots, createSearchRegex, listDeletedHistories, deleteDeletedHistory, restoreDeletedHistory, cleanupDeletedHistories, getDeletedHistoryRetentionDays } from "./storage";
+import type { SnapshotRecord, SearchMatch, DeletedHistoryInfo } from "./storage";
 import { computeDiff, type DiffLine } from "./diff";
 import { translate, getLocale } from "./locale";
 import { setupVersioning } from "./versioning";
@@ -124,6 +124,186 @@ export class PreviewTabView extends ItemView {
   }
 }
 
+export class DeletedHistoriesModal extends Modal {
+  private plugin: SaveHistoryPlugin;
+  private renderToken = 0;
+
+  constructor(app: SaveHistoryPlugin["app"], plugin: SaveHistoryPlugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("sh-deleted-modal");
+    this.render();
+  }
+
+  onClose(): void {
+    this.renderToken++;
+    this.contentEl.empty();
+  }
+
+  private render(): void {
+    const token = ++this.renderToken;
+    void this.renderAsync(token).catch(() => {});
+  }
+
+  private async renderAsync(token: number): Promise<void> {
+    await cleanupDeletedHistories(this.plugin);
+    const entries = await listDeletedHistories(this.plugin);
+    if (token !== this.renderToken) return;
+
+    this.contentEl.empty();
+    new Setting(this.contentEl).setName(translate("deletedHistoriesTitle")).setHeading();
+
+    if (entries.length === 0) {
+      this.contentEl.createEl("p", {
+        cls: "sh-deleted-empty",
+        text: translate("deletedHistoriesEmpty"),
+      });
+      return;
+    }
+
+    this.contentEl.createEl("p", {
+      cls: "sh-deleted-desc",
+      text: translate("deletedHistoriesDesc"),
+    });
+
+    const list = this.contentEl.createDiv({ cls: "sh-deleted-list" });
+    for (const entry of entries) {
+      this.renderEntry(list, entry);
+    }
+  }
+
+  private renderEntry(container: HTMLElement, entry: DeletedHistoryInfo): void {
+    const setting = new Setting(container)
+      .setName(entry.path)
+      .setDesc(this.describeEntry(entry));
+    setting.settingEl.addClass("sh-deleted-item");
+
+    setting.addButton((btn) => {
+      const active = this.plugin.getActiveFile(false);
+      const exportRoot = this.plugin.settings.exportFolder;
+      const activeInExport = !!active && !!exportRoot && active.path.startsWith(exportRoot + "/");
+      const canRestore = !!active && active.path !== entry.path && !activeInExport;
+      btn.setButtonText(translate("restoreToCurrentNote"));
+      btn.buttonEl.disabled = !canRestore;
+      btn.onClick(() => {
+        if (!active || active.path === entry.path || activeInExport) return;
+        void this.restoreTo(entry, active.path)
+          .catch(() => this.plugin.toast(translate("failedRestoreHistory")));
+      });
+    });
+
+    setting.addButton((btn) => {
+      btn.setButtonText(translate("restoreToFile"));
+      btn.onClick(() => {
+        new RestoreHistoryTargetModal(this.plugin, (file) => {
+          void this.restoreTo(entry, file.path)
+            .catch(() => this.plugin.toast(translate("failedRestoreHistory")));
+        }).open();
+      });
+    });
+
+    setting.addButton((btn) => {
+      btn.setButtonText(translate("delete"));
+      btn.buttonEl.addClass("sh-deleted-delete-btn");
+      let confirming = false;
+      btn.onClick(() => {
+        if (!confirming) {
+          confirming = true;
+          btn.setButtonText(translate("deleteConfirm"));
+          return;
+        }
+        void (async () => {
+          const ok = await deleteDeletedHistory(this.plugin, entry.path);
+          this.plugin.toast(ok ? translate("deletedHistoryPurged") : translate("failedDeleteHistory"));
+          if (ok) this.render();
+        })().catch(() => this.plugin.toast(translate("failedDeleteHistory")));
+      });
+    });
+  }
+
+  private describeEntry(entry: DeletedHistoryInfo): string {
+    const deletedDate = new Date(entry.deletedAt).toLocaleString(getLocale());
+    const retentionDays = getDeletedHistoryRetentionDays(this.plugin);
+    let ttl = translate("deletedHistoryKeptForever");
+    if (retentionDays > 0) {
+      const dayMs = 24 * 60 * 60 * 1000;
+      const deletedMs = Date.parse(entry.deletedAt);
+      const elapsed = Number.isFinite(deletedMs) ? Date.now() - deletedMs : 0;
+      const daysLeft = Math.max(0, Math.ceil((retentionDays * dayMs - elapsed) / dayMs));
+      ttl = translate("deletedHistoryDaysLeft", { days: daysLeft });
+    }
+    return translate("deletedHistoryEntryDesc", {
+      count: entry.versionCount,
+      date: deletedDate,
+      ttl,
+    });
+  }
+
+  private async restoreTo(entry: DeletedHistoryInfo, targetPath: string): Promise<void> {
+    const existing = await listSnapshotsForFile(this.plugin, targetPath);
+    if (existing.length > 0) {
+      this.plugin.toast(translate("historyTargetExists"));
+      return;
+    }
+
+    const ok = await restoreDeletedHistory(this.plugin, entry.path, targetPath);
+    if (!ok) {
+      this.plugin.toast(translate("failedRestoreHistory"));
+      return;
+    }
+
+    this.plugin.toast(translate("historyRestored", { path: targetPath }));
+    this.refreshSidebar();
+    this.render();
+  }
+
+  private refreshSidebar(): void {
+    const leaves = this.plugin.app.workspace.getLeavesOfType(VIEW_TYPE_SAVE_HISTORY);
+    for (const leaf of leaves) {
+      if (leaf.view instanceof SaveHistoryView) {
+        void leaf.view.refresh();
+      }
+    }
+  }
+}
+
+class RestoreHistoryTargetModal extends FuzzySuggestModal<TFile> {
+  private plugin: SaveHistoryPlugin;
+  private onChoose: (file: TFile) => void;
+
+  constructor(plugin: SaveHistoryPlugin, onChoose: (file: TFile) => void) {
+    super(plugin.app);
+    this.plugin = plugin;
+    this.onChoose = onChoose;
+    this.setPlaceholder(translate("chooseFileForHistory"));
+  }
+
+  getItems(): TFile[] {
+    const snapshotRoot = this.plugin.settings.snapshotFolder;
+    const tempRoot = this.plugin.settings.tempVersionFolder;
+    const exportRoot = this.plugin.settings.exportFolder;
+    const tempFiles = new Set(this.plugin.tempVersionFiles.values());
+    return this.plugin.app.vault.getFiles()
+      .filter((file) => this.plugin.isExtensionAllowed(file.extension))
+      .filter((file) => !snapshotRoot || !file.path.startsWith(snapshotRoot + "/"))
+      .filter((file) => !tempRoot || !file.path.startsWith(tempRoot + "/"))
+      .filter((file) => !exportRoot || !file.path.startsWith(exportRoot + "/"))
+      .filter((file) => !tempFiles.has(file.path))
+      .sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  getItemText(item: TFile): string {
+    return item.path;
+  }
+
+  onChooseItem(item: TFile, _evt: MouseEvent | KeyboardEvent): void {
+    this.onChoose(item);
+  }
+}
+
 export function registerCommands(plugin: SaveHistoryPlugin, versioning: Versioning) {
   plugin.addCommand?.({
     id: "save-now",
@@ -218,6 +398,14 @@ export function registerCommands(plugin: SaveHistoryPlugin, versioning: Versioni
     name: translate("searchSnapshotsCmd"),
     callback: () => {
       new SearchSnapshotsModal(plugin, versioning).open();
+    },
+  });
+
+  plugin.addCommand?.({
+    id: "open-deleted-histories",
+    name: translate("cmdOpenDeletedHistories"),
+    callback: () => {
+      new DeletedHistoriesModal(plugin.app, plugin).open();
     },
   });
 }

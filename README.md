@@ -26,7 +26,7 @@ Obsidian plugin for saving and restoring file versions.
 - **Customizable snapshot folder** — change where versions are stored in the vault
 - **Customizable export folder** — fallback folder for exports when browser picker is unavailable
 - **File rename tracking** — snapshots follow renamed files and folders
-- **File delete cleanup** — snapshots are automatically removed when a file is deleted
+- **Deleted history retention** — versions of deleted or externally moved files are kept for a configurable period, with manual restore and content-based reconnection
 - **Ribbon icon** — quick access to the history sidebar
 - **Restore last unsaved version command** — quickly restore the pre-restore backup
 
@@ -54,6 +54,7 @@ Obsidian plugin for saving and restoring file versions.
   - **Restore version** — open the restore modal
   - **Open history sidebar** — open the version list panel
   - **Restore last unsaved version** — restore the pre-restore backup
+  - **Open deleted version histories** — attach saved versions to another file
 - Right-click a file in the file explorer to export or import versions
 
 ## Development

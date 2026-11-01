@@ -1,5 +1,5 @@
-import { DataAdapter } from "obsidian";
-import { SaveHistoryPlugin } from "./main";
+import type { DataAdapter, TFile } from "obsidian";
+import type { SaveHistoryPlugin } from "./main";
 
 export type SnapshotRecord = {
   timestamp: string; // ISO
@@ -843,6 +843,555 @@ export async function deleteTempVersionFile(
   } catch {
     // ignore
   }
+}
+
+export type DeletedHistoryEntry = {
+  path: string;
+  deletedAt: string;
+};
+
+export type DeletedHistoryInfo = DeletedHistoryEntry & {
+  versionCount: number;
+  latestTimestamp: string | null;
+};
+
+export type HistoryReconnectResult = {
+  from: string;
+  to: string;
+};
+
+const DELETED_HISTORY_INDEX = ".deleted.json";
+const DEFAULT_RETENTION_DAYS = 7;
+const MIN_RECONNECT_CONTENT_LENGTH = 20;
+const MAX_RECONNECT_DELETED_AGE_MS = 24 * 60 * 60 * 1000;
+
+let deletedEntriesCache: Map<string, string> | null = null;
+let deletedEntriesRoot: string | null = null;
+let deletedEntriesLoad: Promise<Map<string, string>> | null = null;
+let deletedEntriesLoadRoot: string | null = null;
+let deletedSaveTimer: number | null = null;
+let deletedSaveChain: Promise<void> = Promise.resolve();
+
+function normalizeVaultPath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/^\/+/, "");
+}
+
+function isSafeVaultPath(path: string): boolean {
+  if (!path) return false;
+  return path.split("/").every((part) => part.length > 0 && part !== "." && part !== "..");
+}
+
+function normalizeSnapshotContent(content: string): string {
+  return content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+}
+
+function getPathExtension(path: string): string {
+  const name = path.split("/").pop() || "";
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 ? name.substring(dot + 1).toLowerCase() : "";
+}
+
+function getDeletedHistoryIndexPath(plugin: SaveHistoryPlugin): string {
+  return `${getSnapshotRoot(plugin)}/${DELETED_HISTORY_INDEX}`;
+}
+
+export function getDeletedHistoryRetentionDays(plugin: SaveHistoryPlugin): number {
+  const value = Number(plugin.settings.deletedHistoryRetentionDays);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : DEFAULT_RETENTION_DAYS;
+}
+
+async function ensureSnapshotRootDir(plugin: SaveHistoryPlugin): Promise<void> {
+  const adapter = plugin.app.vault.adapter;
+  const root = normalizeVaultPath(getSnapshotRoot(plugin));
+  const parts = root.split("/").filter((part) => part.length > 0);
+  let current = "";
+  for (const part of parts) {
+    current = current ? `${current}/${part}` : part;
+    if (!(await adapter.exists(current))) {
+      try {
+        await adapter.mkdir(current);
+      } catch {
+        // Another snapshot write may have created the folder concurrently
+      }
+    }
+  }
+}
+
+async function loadDeletedHistoryEntries(plugin: SaveHistoryPlugin): Promise<Map<string, string>> {
+  const root = normalizeVaultPath(getSnapshotRoot(plugin));
+  if (deletedEntriesCache && deletedEntriesRoot === root) {
+    return deletedEntriesCache;
+  }
+  if (deletedEntriesLoad && deletedEntriesLoadRoot === root) {
+    return deletedEntriesLoad;
+  }
+
+  const promise = (async () => {
+    const entries = new Map<string, string>();
+    const adapter = plugin.app.vault.adapter;
+    const indexPath = getDeletedHistoryIndexPath(plugin);
+
+    try {
+      if (await adapter.exists(indexPath)) {
+        const raw = JSON.parse(await adapter.read(indexPath)) as unknown;
+        const list = Array.isArray(raw)
+          ? raw
+          : raw && typeof raw === "object" && Array.isArray((raw as { entries?: unknown }).entries)
+            ? (raw as { entries: unknown[] }).entries
+            : [];
+
+        for (const item of list) {
+          if (!item || typeof item !== "object") continue;
+          const record = item as Record<string, unknown>;
+          const path = typeof record.path === "string" ? normalizeVaultPath(record.path) : "";
+          if (!path || !isSafeVaultPath(path)) continue;
+          const deletedAt = typeof record.deletedAt === "string" ? record.deletedAt : "";
+          entries.set(
+            path,
+            Number.isFinite(Date.parse(deletedAt)) ? deletedAt : new Date().toISOString()
+          );
+        }
+      }
+    } catch {
+      // A corrupt index must never trigger history deletion
+    }
+
+    if (normalizeVaultPath(getSnapshotRoot(plugin)) === root) {
+      deletedEntriesCache = entries;
+      deletedEntriesRoot = root;
+    }
+    return entries;
+  })();
+
+  deletedEntriesLoad = promise;
+  deletedEntriesLoadRoot = root;
+  try {
+    return await promise;
+  } finally {
+    if (deletedEntriesLoad === promise) {
+      deletedEntriesLoad = null;
+      deletedEntriesLoadRoot = null;
+    }
+  }
+}
+
+function scheduleDeletedIndexSave(plugin: SaveHistoryPlugin): void {
+  if (deletedSaveTimer !== null) return;
+
+  deletedSaveTimer = window.setTimeout(() => {
+    deletedSaveTimer = null;
+    deletedSaveChain = deletedSaveChain
+      .then(() => persistDeletedHistoryIndex(plugin))
+      .catch(() => {});
+  }, 150);
+}
+
+async function persistDeletedHistoryIndex(plugin: SaveHistoryPlugin): Promise<void> {
+  const root = normalizeVaultPath(getSnapshotRoot(plugin));
+  const entries = deletedEntriesCache;
+  if (!entries || deletedEntriesRoot !== root) return;
+
+  const list = [...entries.entries()]
+    .map(([path, deletedAt]) => ({ path, deletedAt }))
+    .sort((a, b) => a.deletedAt.localeCompare(b.deletedAt));
+
+  await ensureSnapshotRootDir(plugin);
+  await plugin.app.vault.adapter.write(
+    getDeletedHistoryIndexPath(plugin),
+    JSON.stringify({ version: 1, entries: list }, null, 2)
+  );
+}
+
+export async function flushDeletedHistoryIndex(plugin: SaveHistoryPlugin): Promise<void> {
+  if (deletedSaveTimer !== null) {
+    window.clearTimeout(deletedSaveTimer);
+    deletedSaveTimer = null;
+    deletedSaveChain = deletedSaveChain
+      .then(() => persistDeletedHistoryIndex(plugin))
+      .catch(() => {});
+  }
+  await deletedSaveChain;
+}
+
+export function resetDeletedHistoryCache(): void {
+  if (deletedSaveTimer !== null) {
+    window.clearTimeout(deletedSaveTimer);
+    deletedSaveTimer = null;
+  }
+  deletedEntriesCache = null;
+  deletedEntriesRoot = null;
+  deletedEntriesLoad = null;
+  deletedEntriesLoadRoot = null;
+}
+
+export async function markHistoryDeleted(
+  plugin: SaveHistoryPlugin,
+  vaultRelativePath: string
+): Promise<boolean> {
+  const path = normalizeVaultPath(vaultRelativePath);
+  if (!path) return false;
+  if (plugin.app.vault.getAbstractFileByPath(path)) return false;
+
+  const adapter = plugin.app.vault.adapter;
+  if (!(await adapter.exists(getSnapshotDirPath(plugin, path)))) return false;
+
+  const entries = await loadDeletedHistoryEntries(plugin);
+  entries.set(path, new Date().toISOString());
+  scheduleDeletedIndexSave(plugin);
+  return true;
+}
+
+export async function unmarkHistoryDeleted(
+  plugin: SaveHistoryPlugin,
+  vaultRelativePath: string
+): Promise<void> {
+  const path = normalizeVaultPath(vaultRelativePath);
+  if (!path) return;
+
+  const entries = await loadDeletedHistoryEntries(plugin);
+  if (entries.delete(path)) {
+    scheduleDeletedIndexSave(plugin);
+  }
+}
+
+export async function renameDeletedHistoryPrefix(
+  plugin: SaveHistoryPlugin,
+  oldPrefixPath: string,
+  newPrefixPath: string
+): Promise<void> {
+  const oldPrefix = normalizeVaultPath(oldPrefixPath).replace(/\/+$/, "");
+  const newPrefix = normalizeVaultPath(newPrefixPath).replace(/\/+$/, "");
+  if (!oldPrefix || oldPrefix === newPrefix) return;
+
+  const entries = await loadDeletedHistoryEntries(plugin);
+  let changed = false;
+  for (const [path, deletedAt] of [...entries.entries()]) {
+    if (path === oldPrefix || path.startsWith(oldPrefix + "/")) {
+      entries.delete(path);
+      entries.set(newPrefix + path.substring(oldPrefix.length), deletedAt);
+      changed = true;
+    }
+  }
+  if (changed) scheduleDeletedIndexSave(plugin);
+}
+
+async function movePerFileSettings(
+  plugin: SaveHistoryPlugin,
+  fromPath: string,
+  toPath: string
+): Promise<void> {
+  const perFile = plugin.settings.perFileSettings;
+  if (!perFile[fromPath] || perFile[toPath]) return;
+
+  perFile[toPath] = perFile[fromPath];
+  delete perFile[fromPath];
+  try {
+    await plugin.saveSettings();
+  } catch {
+    // The history is already reconnected; losing the per-file override is not data loss
+  }
+}
+
+async function listSnapshotJsonFiles(
+  plugin: SaveHistoryPlugin,
+  dirPath: string
+): Promise<string[]> {  let listResult: { files: string[]; folders: string[] } | undefined;
+  try {
+    listResult = await plugin.app.vault.adapter.list(dirPath);
+  } catch {
+    return [];
+  }
+
+  return (listResult.files || [])
+    .map((filePath) => filePath.replace(/\\/g, "/"))
+    .map((filePath) => (filePath.startsWith(dirPath) ? filePath : `${dirPath}/${filePath}`))
+    .filter((filePath) => filePath.endsWith(".json"))
+    .sort();
+}
+
+export async function listDeletedHistories(plugin: SaveHistoryPlugin): Promise<DeletedHistoryInfo[]> {
+  const entries = await loadDeletedHistoryEntries(plugin);
+  const adapter = plugin.app.vault.adapter;
+  const result: DeletedHistoryInfo[] = [];
+  let changed = false;
+
+  for (const [path, deletedAt] of [...entries.entries()]) {
+    if (plugin.app.vault.getAbstractFileByPath(path)) {
+      entries.delete(path);
+      changed = true;
+      continue;
+    }
+
+    const dirPath = getSnapshotDirPath(plugin, path);
+    if (!(await adapter.exists(dirPath))) {
+      entries.delete(path);
+      changed = true;
+      continue;
+    }
+
+    const files = await listSnapshotJsonFiles(plugin, dirPath);
+    if (files.length === 0) continue;
+
+    const latest = await readSnapshotContent(plugin, files[files.length - 1]);
+    result.push({
+      path,
+      deletedAt,
+      versionCount: files.length,
+      latestTimestamp: latest?.timestamp ?? null,
+    });
+  }
+
+  if (changed) scheduleDeletedIndexSave(plugin);
+  result.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+  return result;
+}
+
+export async function cleanupDeletedHistories(plugin: SaveHistoryPlugin): Promise<number> {
+  const entries = await loadDeletedHistoryEntries(plugin);
+  if (entries.size === 0) return 0;
+
+  const adapter = plugin.app.vault.adapter;
+  const retentionDays = getDeletedHistoryRetentionDays(plugin);
+  const retentionMs = retentionDays > 0 ? retentionDays * 24 * 60 * 60 * 1000 : 0;
+  const now = Date.now();
+  let changed = false;
+  let purged = 0;
+
+  for (const [path, deletedAt] of [...entries.entries()]) {
+    if (plugin.app.vault.getAbstractFileByPath(path)) {
+      entries.delete(path);
+      changed = true;
+      continue;
+    }
+
+    const dirPath = getSnapshotDirPath(plugin, path);
+    if (!(await adapter.exists(dirPath))) {
+      entries.delete(path);
+      changed = true;
+      continue;
+    }
+
+    if (retentionMs <= 0) continue;
+
+    const deletedMs = Date.parse(deletedAt);
+    if (!Number.isFinite(deletedMs)) {
+      entries.set(path, new Date().toISOString());
+      changed = true;
+      continue;
+    }
+    if (now - deletedMs < retentionMs) continue;
+
+    await deleteSnapshotDirForFile(plugin, path);
+    if (!(await adapter.exists(dirPath))) {
+      entries.delete(path);
+      changed = true;
+      purged++;
+    }
+  }
+
+  if (changed) scheduleDeletedIndexSave(plugin);
+  return purged;
+}
+
+export async function scanOrphanedHistories(plugin: SaveHistoryPlugin): Promise<number> {
+  const adapter = plugin.app.vault.adapter;
+  const root = normalizeVaultPath(getSnapshotRoot(plugin));
+  if (!root || !(await adapter.exists(root))) return 0;
+
+  const entries = await loadDeletedHistoryEntries(plugin);
+  let changed = false;
+  let added = 0;
+  const stack: string[] = [root];
+
+  while (stack.length > 0) {
+    const dirPath = stack.pop()!;
+    let listResult: { files: string[]; folders: string[] } | undefined;
+    try {
+      listResult = await adapter.list(dirPath);
+    } catch {
+      continue;
+    }
+
+    const files = (listResult.files || [])
+      .map((filePath) => filePath.replace(/\\/g, "/"))
+      .map((filePath) => (filePath.startsWith(dirPath) ? filePath : `${dirPath}/${filePath}`));
+    const hasSnapshots = files.some((filePath) => filePath.endsWith(".json"));
+
+    if (hasSnapshots) {
+      const relative = dirPath === root ? "" : dirPath.slice(root.length + 1);
+      const isHidden = relative.split("/").some((part) => part.startsWith("."));
+      if (relative && !isHidden) {
+        const note = plugin.app.vault.getAbstractFileByPath(relative);
+        if (!note) {
+          if (!entries.has(relative)) {
+            entries.set(relative, new Date().toISOString());
+            changed = true;
+            added++;
+          }
+        } else if (entries.delete(relative)) {
+          changed = true;
+        }
+      }
+    }
+
+    for (const folder of listResult.folders || []) {
+      const full = folder.replace(/\\/g, "/");
+      const fullPath = full.startsWith(dirPath) ? full : `${dirPath}/${full}`;
+      const relative = fullPath.slice(root.length + 1);
+      const isHidden = relative.split("/").some((part) => part.startsWith("."));
+      if (!isHidden) stack.push(fullPath);
+    }
+  }
+
+  if (changed) scheduleDeletedIndexSave(plugin);
+  return added;
+}
+
+export async function tryReconnectHistory(
+  plugin: SaveHistoryPlugin,
+  file: TFile
+): Promise<HistoryReconnectResult | null> {
+  const adapter = plugin.app.vault.adapter;
+  const root = normalizeVaultPath(getSnapshotRoot(plugin));
+  if (file.path === root || file.path.startsWith(root + "/")) return null;
+
+  const tempRoot = normalizeVaultPath(plugin.settings.tempVersionFolder || "");
+  if (tempRoot && (file.path === tempRoot || file.path.startsWith(tempRoot + "/"))) return null;
+
+  const exportRoot = normalizeVaultPath(plugin.settings.exportFolder || "");
+  if (exportRoot && (file.path === exportRoot || file.path.startsWith(exportRoot + "/"))) return null;
+  if ([...plugin.tempVersionFiles.values()].includes(file.path)) return null;
+  if (!plugin.isExtensionAllowed(file.extension)) return null;
+
+  const entries = await loadDeletedHistoryEntries(plugin);
+  if (entries.size === 0) return null;
+
+  const targetDir = getSnapshotDirPath(plugin, file.path);
+  if (await adapter.exists(targetDir)) return null;
+
+  let current = "";
+  try {
+    current = await plugin.app.vault.read(file);
+  } catch {
+    return null;
+  }
+
+  const normalizedContent = normalizeSnapshotContent(current);
+  if (!normalizedContent.trim() || normalizedContent.length < MIN_RECONNECT_CONTENT_LENGTH) {
+    return null;
+  }
+
+  const now = Date.now();
+  const matches: DeletedHistoryEntry[] = [];
+  let changed = false;
+
+  for (const [path, deletedAt] of [...entries.entries()]) {
+    if (path === file.path) {
+      entries.delete(path);
+      changed = true;
+      continue;
+    }
+    if (plugin.app.vault.getAbstractFileByPath(path)) continue;
+    if (getPathExtension(path) !== file.extension.toLowerCase()) continue;
+
+    const deletedMs = Date.parse(deletedAt);
+    if (!Number.isFinite(deletedMs) || now - deletedMs > MAX_RECONNECT_DELETED_AGE_MS) continue;
+
+    const sourceDir = getSnapshotDirPath(plugin, path);
+    if (!(await adapter.exists(sourceDir))) {
+      entries.delete(path);
+      changed = true;
+      continue;
+    }
+
+    const snapshots = await listSnapshotsForFile(plugin, path);
+    if (snapshots.length === 0) continue;
+
+    // A restore leaves the latest snapshot as the pre-restore backup,
+    // so the file content may match any version rather than only the newest one.
+    const contentMatches = snapshots.some(
+      (snapshot) => normalizeSnapshotContent(snapshot.content) === normalizedContent
+    );
+    if (contentMatches) matches.push({ path, deletedAt });
+  }
+
+  if (changed) scheduleDeletedIndexSave(plugin);
+  if (matches.length !== 1) return null;
+
+  const match = matches[0];
+  const sourceDir = getSnapshotDirPath(plugin, match.path);
+  if (!(await adapter.exists(sourceDir))) return null;
+  if (await adapter.exists(targetDir)) return null;
+
+  const moved = await renameSnapshotFolder(adapter, sourceDir, targetDir);
+  if (!moved) return null;
+
+  entries.delete(match.path);
+  scheduleDeletedIndexSave(plugin);
+  await movePerFileSettings(plugin, match.path, file.path);
+  return { from: match.path, to: file.path };
+}
+
+export async function deleteDeletedHistory(
+  plugin: SaveHistoryPlugin,
+  vaultRelativePath: string
+): Promise<boolean> {
+  const path = normalizeVaultPath(vaultRelativePath);
+  if (!path) return false;
+  if (plugin.app.vault.getAbstractFileByPath(path)) return false;
+
+  const adapter = plugin.app.vault.adapter;
+  const dirPath = getSnapshotDirPath(plugin, path);
+  if (!(await adapter.exists(dirPath))) {
+    await unmarkHistoryDeleted(plugin, path);
+    return true;
+  }
+
+  await deleteSnapshotDirForFile(plugin, path);
+  if (await adapter.exists(dirPath)) return false;
+
+  await unmarkHistoryDeleted(plugin, path);
+  return true;
+}
+
+export async function restoreDeletedHistory(
+  plugin: SaveHistoryPlugin,
+  sourcePath: string,
+  targetPath: string
+): Promise<boolean> {
+  const from = normalizeVaultPath(sourcePath);
+  const to = normalizeVaultPath(targetPath);
+  if (!from || !to) return false;
+  if (plugin.app.vault.getAbstractFileByPath(from)) return false;
+
+  const root = normalizeVaultPath(getSnapshotRoot(plugin));
+  if (to === root || to.startsWith(root + "/")) return false;
+
+  const tempRoot = normalizeVaultPath(plugin.settings.tempVersionFolder || "");
+  if (tempRoot && (to === tempRoot || to.startsWith(tempRoot + "/"))) return false;
+
+  const exportRoot = normalizeVaultPath(plugin.settings.exportFolder || "");
+  if (exportRoot && (to === exportRoot || to.startsWith(exportRoot + "/"))) return false;
+
+  const adapter = plugin.app.vault.adapter;
+  const sourceDir = getSnapshotDirPath(plugin, from);
+  const targetDir = getSnapshotDirPath(plugin, to);
+
+  if (from === to) {
+    await unmarkHistoryDeleted(plugin, from);
+    return true;
+  }
+  if (!(await adapter.exists(sourceDir))) {
+    await unmarkHistoryDeleted(plugin, from);
+    return false;
+  }
+  if (await adapter.exists(targetDir)) return false;
+
+  const moved = await renameSnapshotFolder(adapter, sourceDir, targetDir);
+  if (!moved) return false;
+
+  await unmarkHistoryDeleted(plugin, from);
+  return true;
 }
 
 

@@ -161,6 +161,32 @@ type TranslationKeys = {
   resetToGlobal: string;
   langSystem: string;
 
+  // Deleted histories
+  deletedHistoryRetention: string;
+  deletedHistoryRetentionDesc: string;
+  deletedHistories: string;
+  deletedHistoriesDesc: string;
+  manageDeletedHistories: string;
+  deletedHistoriesTitle: string;
+  deletedHistoriesEmpty: string;
+  deletedHistoryEntryDesc: string;
+  deletedHistoryDaysLeft: string;
+  deletedHistoryKeptForever: string;
+  restoreToCurrentNote: string;
+  restoreToFile: string;
+  chooseFileForHistory: string;
+  historyRestored: string;
+  failedRestoreHistory: string;
+  historyTargetExists: string;
+  deletedHistoryPurged: string;
+  failedDeleteHistory: string;
+  historyKeptAfterDelete: string;
+  historyKeptAfterDeleteMany: string;
+  historyKeptForever: string;
+  historyKeptForeverMany: string;
+  historyReconnected: string;
+  cmdOpenDeletedHistories: string;
+
   // Favorites
   addToFavorites: string;
   removeFromFavorites: string;
@@ -321,6 +347,31 @@ const en: TranslationKeys = {
   resetToGlobal: "Reset to global settings",
   langSystem: "System language",
 
+  deletedHistoryRetention: "Keep deleted histories (days)",
+  deletedHistoryRetentionDesc: "How long to keep version history after a note is deleted or moved outside Obsidian. 0 = keep forever.",
+  deletedHistories: "Deleted version histories",
+  deletedHistoriesDesc: "Histories of deleted or moved notes are kept for a while so they can be attached to another note.",
+  manageDeletedHistories: "Manage",
+  deletedHistoriesTitle: "Deleted version histories",
+  deletedHistoriesEmpty: "No deleted version histories.",
+  deletedHistoryEntryDesc: "{count} version(s) \u00b7 deleted {date} \u00b7 {ttl}",
+  deletedHistoryDaysLeft: "deletes in {days} day(s)",
+  deletedHistoryKeptForever: "kept forever",
+  restoreToCurrentNote: "Attach to current note",
+  restoreToFile: "Attach to\u2026",
+  chooseFileForHistory: "Choose a file for this history",
+  historyRestored: "Version history attached to {path}.",
+  failedRestoreHistory: "Failed to attach version history.",
+  historyTargetExists: "The target file already has its own version history.",
+  deletedHistoryPurged: "Version history deleted.",
+  failedDeleteHistory: "Failed to delete version history.",
+  historyKeptAfterDelete: "Version history for \"{name}\" kept for {days} days. Restore it in Settings \u2192 Save History.",
+  historyKeptAfterDeleteMany: "Version histories for {n} deleted files kept for {days} days. Restore them in Settings \u2192 Save History.",
+  historyKeptForever: "Version history for \"{name}\" kept. Delete it in Settings \u2192 Save History.",
+  historyKeptForeverMany: "Version histories for {n} deleted files kept. Delete them in Settings \u2192 Save History.",
+  historyReconnected: "Version history reconnected: {from} \u2192 {to}.",
+  cmdOpenDeletedHistories: "Open deleted version histories",
+
   searchSnapshotsCmd: "Search all versions",
   searchSnapshotsCmdDesc: "Search across all saved versions",
   searchInputPlaceholder: "Search version content, filename, label\u2026",
@@ -479,6 +530,31 @@ const ru: TranslationKeys = {
   resetToGlobal: "Сбросить к глобальным настройкам",
   langSystem: "Язык системы",
 
+  deletedHistoryRetention: "Хранить истории удалённых файлов (дней)",
+  deletedHistoryRetentionDesc: "Сколько дней хранить историю после удаления заметки или её перемещения вне Obsidian. 0 — хранить бессрочно.",
+  deletedHistories: "Истории удалённых файлов",
+  deletedHistoriesDesc: "Истории удалённых или перемещённых заметок хранятся некоторое время, чтобы их можно было привязать к другой заметке.",
+  manageDeletedHistories: "Управлять",
+  deletedHistoriesTitle: "Истории удалённых файлов",
+  deletedHistoriesEmpty: "Нет удалённых историй.",
+  deletedHistoryEntryDesc: "{count} версий \u00b7 удалено {date} \u00b7 {ttl}",
+  deletedHistoryDaysLeft: "удаление через {days} дн.",
+  deletedHistoryKeptForever: "хранится бессрочно",
+  restoreToCurrentNote: "Привязать к текущей заметке",
+  restoreToFile: "Привязать к\u2026",
+  chooseFileForHistory: "Выберите файл для истории",
+  historyRestored: "История версий привязана к {path}.",
+  failedRestoreHistory: "Не удалось привязать историю версий.",
+  historyTargetExists: "У выбранного файла уже есть своя история версий.",
+  deletedHistoryPurged: "История версий удалена.",
+  failedDeleteHistory: "Не удалось удалить историю версий.",
+  historyKeptAfterDelete: "История версий «{name}» сохранена на {days} дн. Восстановить можно в настройках \u2192 Save History.",
+  historyKeptAfterDeleteMany: "Истории версий для {n} удалённых файлов сохранены на {days} дн. Восстановить можно в настройках \u2192 Save History.",
+  historyKeptForever: "История версий «{name}» сохранена. Удалить её можно в настройках \u2192 Save History.",
+  historyKeptForeverMany: "Истории версий для {n} удалённых файлов сохранены. Удалить их можно в настройках \u2192 Save History.",
+  historyReconnected: "История версий восстановлена: {from} \u2192 {to}.",
+  cmdOpenDeletedHistories: "Открыть истории удалённых файлов",
+
   searchSnapshotsCmd: "Поиск по всем версиям",
   searchSnapshotsCmdDesc: "Поиск по всем сохранённым версиям",
   searchInputPlaceholder: "Поиск по содержимому, имени файла, метке\u2026",
@@ -636,6 +712,31 @@ const es: TranslationKeys = {
   unlimited: "Sin límite",
   resetToGlobal: "Restablecer a configuración global",
   langSystem: "Idioma del sistema",
+
+  deletedHistoryRetention: "Conservar historiales eliminados (días)",
+  deletedHistoryRetentionDesc: "Cuánto tiempo conservar el historial después de eliminar una nota o moverla fuera de Obsidian. 0 = conservar siempre.",
+  deletedHistories: "Historiales de versiones eliminados",
+  deletedHistoriesDesc: "Los historiales de notas eliminadas o movidas se conservan un tiempo para poder vincularlos a otra nota.",
+  manageDeletedHistories: "Gestionar",
+  deletedHistoriesTitle: "Historiales de versiones eliminados",
+  deletedHistoriesEmpty: "No hay historiales eliminados.",
+  deletedHistoryEntryDesc: "{count} versión(es) \u00b7 eliminado {date} \u00b7 {ttl}",
+  deletedHistoryDaysLeft: "se elimina en {days} día(s)",
+  deletedHistoryKeptForever: "se conserva siempre",
+  restoreToCurrentNote: "Vincular a la nota actual",
+  restoreToFile: "Vincular a\u2026",
+  chooseFileForHistory: "Elige un archivo para este historial",
+  historyRestored: "Historial de versiones vinculado a {path}.",
+  failedRestoreHistory: "No se pudo vincular el historial de versiones.",
+  historyTargetExists: "El archivo de destino ya tiene su propio historial de versiones.",
+  deletedHistoryPurged: "Historial de versiones eliminado.",
+  failedDeleteHistory: "No se pudo eliminar el historial de versiones.",
+  historyKeptAfterDelete: "El historial de versiones de \"{name}\" se conserva durante {days} días. Restáuralo en Ajustes \u2192 Save History.",
+  historyKeptAfterDeleteMany: "Los historiales de {n} archivos eliminados se conservan durante {days} días. Restáuralos en Ajustes \u2192 Save History.",
+  historyKeptForever: "El historial de versiones de \"{name}\" se conserva. Elimínalo en Ajustes \u2192 Save History.",
+  historyKeptForeverMany: "Los historiales de {n} archivos eliminados se conservan. Elimínalos en Ajustes \u2192 Save History.",
+  historyReconnected: "Historial de versiones reconectado: {from} \u2192 {to}.",
+  cmdOpenDeletedHistories: "Abrir historiales de versiones eliminados",
 
   searchSnapshotsCmd: "Buscar en todas las versiones",
   searchSnapshotsCmdDesc: "Buscar en todas las versiones guardadas",

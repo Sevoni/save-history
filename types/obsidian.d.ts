@@ -65,6 +65,14 @@ declare module "obsidian" {
     registerExtensions(extensions: unknown[]): void;
   }
 
+  export class FuzzySuggestModal<T> extends Modal {
+    constructor(app: App);
+    getItems(): T[];
+    getItemText(item: T): string;
+    onChooseItem(item: T, evt: MouseEvent | KeyboardEvent): void;
+    setPlaceholder(placeholder: string): void;
+  }
+
   export class ItemView extends Component {
     constructor(leaf: WorkspaceLeaf);
     getViewType(): string;
@@ -180,6 +188,7 @@ declare module "obsidian" {
     on(name: "active-leaf-change", callback: () => unknown): EventRef;
     on(name: "file-menu", callback: (menu: Menu, file: TAbstractFile, source: string) => unknown): EventRef;
     on(name: "layout-change", callback: () => unknown): EventRef;
+    onLayoutReady(callback: () => unknown): void;
     offref(ref: EventRef): void;
   }
 
@@ -201,8 +210,11 @@ declare module "obsidian" {
     create(path: string, data: string): Promise<TFile>;
     createFolder(path: string): Promise<void>;
     getAbstractFileByPath(path: string): TFile | TFolder | null;
+    getFiles(): TFile[];
     on(name: "rename", callback: (file: TAbstractFile, oldPath: string) => unknown): EventRef;
     on(name: "delete", callback: (file: TAbstractFile) => unknown): EventRef;
+    on(name: "create", callback: (file: TAbstractFile) => unknown): EventRef;
+    on(name: "modify", callback: (file: TAbstractFile) => unknown): EventRef;
   }
 
   export interface App {

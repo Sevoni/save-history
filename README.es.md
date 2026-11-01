@@ -26,7 +26,7 @@ Plugin para Obsidian para guardar y restaurar versiones de archivos.
 - **Carpeta de instantáneas personalizable** — cambia dónde se almacenan las versiones en el vault
 - **Carpeta de exportación personalizable** — carpeta de respaldo para exportaciones cuando el selector del navegador no está disponible
 - **Seguimiento de renombrados** — las instantáneas siguen a los archivos y carpetas renombrados
-- **Limpieza al eliminar archivos** — las instantáneas se eliminan automáticamente al borrar un archivo
+- **Conservación de historiales eliminados** — las versiones de archivos eliminados o movidos fuera de Obsidian se conservan durante un periodo configurable, con restauración manual y reconexión por contenido
 - **Icono en la cinta** — acceso rápido al panel de historial
 - **Comando restaurar última versión no guardada** — restaura rápidamente la copia de seguridad previa a la restauración
 
@@ -54,6 +54,7 @@ Plugin para Obsidian para guardar y restaurar versiones de archivos.
   - **Restaurar versión** — abre el modal de restauración
   - **Abrir panel de historial** — abre el panel de lista de versiones
   - **Restaurar última versión no guardada** — restaura la copia de seguridad previa a la restauración
+  - **Abrir historiales de versiones eliminados** — vincula versiones guardadas a otro archivo
 - Haz clic derecho en un archivo del explorador para exportar o importar versiones
 
 ## Desarrollo

@@ -775,6 +775,34 @@
   margin: 0;
 }
 
+/* ===== Deleted histories modal ===== */
+.sh-deleted-modal {
+  width: 720px;
+  max-width: 92vw;
+  max-height: 85vh;
+}
+.sh-deleted-desc {
+  color: var(--text-muted);
+  font-size: 0.9em;
+  margin: 0 0 12px;
+}
+.sh-deleted-list {
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.sh-deleted-empty {
+  color: var(--text-muted);
+  padding: 12px 0;
+}
+.sh-deleted-item .setting-item-name,
+.sh-deleted-item .setting-item-description {
+  word-break: break-word;
+}
+.sh-deleted-delete-btn {
+  color: var(--text-error);
+}
+
 /* ===== Search Modal ===== */
 .sh-search-modal {
   width: 80vw;

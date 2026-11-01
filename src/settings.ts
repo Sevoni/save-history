@@ -1,28 +1,17 @@
-import { PluginSettingTab, Setting, TextComponent, type Plugin } from "obsidian";
-import { VIEW_TYPE_SAVE_HISTORY, SaveHistoryView } from "./ui";
+import { PluginSettingTab, Setting, TextComponent } from "obsidian";
+import { VIEW_TYPE_SAVE_HISTORY, SaveHistoryView, DeletedHistoriesModal } from "./ui";
 import { translate, setLanguage, type Language } from "./locale";
-import { renameSnapshotFolder, renameExportFolder, renameTempVersionFolder } from "./storage";
-import { AutosaveManager } from "./autosave";
-import type { SaveHistorySettings } from "./main";
-import type { GroupByMode } from "./main";
+import { renameSnapshotFolder, renameExportFolder, renameTempVersionFolder, flushDeletedHistoryIndex, resetDeletedHistoryCache, cleanupDeletedHistories, getDeletedHistoryRetentionDays } from "./storage";
+import type { SaveHistoryPlugin, GroupByMode } from "./main";
 
-type PluginWithSettings = Plugin & {
-	settings: SaveHistorySettings;
-	saveSettings: () => Promise<void>;
-	toast: (msg: string) => void;
-	autosaveManager: AutosaveManager | null;
-	registerTabCloseListener: () => void;
-	unregisterTabCloseListener: () => void;
-	refreshCommands: () => void;
-	cleanupAllTempFiles: () => Promise<void>;
-};
+type PluginWithSettings = SaveHistoryPlugin;
 
 export class SaveHistorySettingTab extends PluginSettingTab {
 	plugin: PluginWithSettings;
 
-	constructor(app: PluginWithSettings["app"], plugin: Plugin) {
+	constructor(app: SaveHistoryPlugin["app"], plugin: SaveHistoryPlugin) {
 		super(app, plugin);
-		this.plugin = plugin as PluginWithSettings;
+		this.plugin = plugin;
 	}
 
 	display(): void {
@@ -104,6 +93,7 @@ export class SaveHistorySettingTab extends PluginSettingTab {
 					}
 
 					const oldName = this.plugin.settings.snapshotFolder;
+					await flushDeletedHistoryIndex(this.plugin);
 					const success = await renameSnapshotFolder(
 						this.plugin.app.vault.adapter,
 						oldName,
@@ -111,6 +101,7 @@ export class SaveHistorySettingTab extends PluginSettingTab {
 					);
 					if (success) {
 						this.plugin.settings.snapshotFolder = newName;
+						resetDeletedHistoryCache();
 						await this.plugin.saveSettings();
 						this.plugin.toast(translate("snapshotFolderRenamed"));
 						this.refreshSidebarViews();
@@ -270,6 +261,38 @@ export class SaveHistorySettingTab extends PluginSettingTab {
 						this.plugin.settings.maxAutosaveVersions = num;
 						await this.plugin.saveSettings();
 					})();
+				});
+			});
+
+		// Deleted history retention
+		new Setting(this.containerEl)
+			.setName(translate("deletedHistoryRetention"))
+			.setDesc(translate("deletedHistoryRetentionDesc"))
+			.addText((text) => {
+				text.setValue(String(getDeletedHistoryRetentionDays(this.plugin)));
+				text.inputEl.type = "number";
+				text.inputEl.min = "0";
+				text.inputEl.classList.add("sh-settings-input-num");
+				text.onChange((val) => {
+					void (async () => {
+						const num = Math.max(0, Math.floor(Number(val) || 0));
+						text.setValue(String(num));
+						this.plugin.settings.deletedHistoryRetentionDays = num;
+						await this.plugin.saveSettings();
+					})();
+				});
+				text.inputEl.addEventListener("blur", () => {
+					void cleanupDeletedHistories(this.plugin).catch(() => {});
+				});
+			});
+
+		new Setting(this.containerEl)
+			.setName(translate("deletedHistories"))
+			.setDesc(translate("deletedHistoriesDesc"))
+			.addButton((btn) => {
+				btn.setButtonText(translate("manageDeletedHistories"));
+				btn.onClick(() => {
+					new DeletedHistoriesModal(this.plugin.app, this.plugin).open();
 				});
 			});
 

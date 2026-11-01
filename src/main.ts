@@ -3,7 +3,7 @@ import { setupVersioning } from "./versioning";
 import { registerCommands, SaveHistoryView, PreviewTabView, VIEW_TYPE_SAVE_HISTORY, VIEW_TYPE_PREVIEW } from "./ui";
 import { SaveHistorySettingTab } from "./settings";
 import { setLanguage, translate, type Language } from "./locale";
-import { getSnapshotDirPath, renameSnapshotFolder, removeEmptyParentDirs, deleteSnapshotDirForFile, listSnapshotsForFile, saveSnapshotContent, ensureExportDir, getExportFolderPath } from "./storage";
+import { getSnapshotDirPath, renameSnapshotFolder, removeEmptyParentDirs, listSnapshotsForFile, saveSnapshotContent, ensureExportDir, getExportFolderPath, markHistoryDeleted, unmarkHistoryDeleted, renameDeletedHistoryPrefix, cleanupDeletedHistories, scanOrphanedHistories, flushDeletedHistoryIndex, resetDeletedHistoryCache, tryReconnectHistory, getDeletedHistoryRetentionDays } from "./storage";
 import { AutosaveManager } from "./autosave";
 
 export type GroupByMode = "none" | "day" | "week" | "month" | "year";
@@ -29,6 +29,7 @@ export interface SaveHistorySettings {
   allowedExtensions: string;
   previewMode: "modal" | "tab";
   perFileSettings: Record<string, PerFileSettings>;
+  deletedHistoryRetentionDays: number;
 }
 
 const DEFAULT_SETTINGS: SaveHistorySettings = {
@@ -44,6 +45,7 @@ const DEFAULT_SETTINGS: SaveHistorySettings = {
   allowedExtensions: "",
   previewMode: "modal",
   perFileSettings: {},
+  deletedHistoryRetentionDays: 7,
 };
 
 export class SaveHistoryPlugin extends Plugin {
@@ -53,9 +55,13 @@ export class SaveHistoryPlugin extends Plugin {
   tempVersionFiles: Map<string, string> = new Map();
   private lastActiveFile: TFile | null = null;
   private tabCloseEventRef: EventRef | null = null;
+  private pendingDeletedNoticeNames: string[] = [];
+  private deletedNoticeTimer: number | null = null;
+  private reconnectTimers: Map<string, number> = new Map();
 
   async onload(): Promise<void> {
     await this.loadSettings();
+    resetDeletedHistoryCache();
 
     this.versioning = setupVersioning(this);
 
@@ -87,6 +93,18 @@ export class SaveHistoryPlugin extends Plugin {
     );
 
     this.restoreTempVersionFiles();
+
+    this.app.workspace.onLayoutReady(() => {
+      void (async () => {
+        await cleanupDeletedHistories(this);
+        await scanOrphanedHistories(this);
+      })().catch(() => {});
+    });
+    this.registerInterval(
+      window.setInterval(() => {
+        void cleanupDeletedHistories(this).catch(() => {});
+      }, 24 * 60 * 60 * 1000)
+    );
 
     this.addRibbonIcon("history", translate("viewTitle"), () => {
       void (async () => {
@@ -150,17 +168,43 @@ export class SaveHistoryPlugin extends Plugin {
         }
         if (keysToUpdate.length > 0) await this.saveSettings();
 
-        void renamePromise.then(refreshViews).catch(() => {});
+        void renamePromise.then((renamed) => {
+          refreshViews();
+          if (renamed) {
+            if (isFolder) {
+              void renameDeletedHistoryPrefix(this, oldPath, file.path).catch(() => {});
+            } else {
+              void unmarkHistoryDeleted(this, oldPath).catch(() => {});
+            }
+          } else if (file instanceof TFile) {
+            this.scheduleHistoryReconnect(file);
+          }
+        }).catch(() => {});
+
+        if (file instanceof TFile) {
+          void unmarkHistoryDeleted(this, file.path).catch(() => {});
+        }
 
         const parentDir = oldDir.substring(0, oldDir.lastIndexOf("/"));
         void removeEmptyParentDirs(this, parentDir);
       })
     );
     this.registerEvent(
-      this.app.vault.on("delete", async (file) => {
+      this.app.vault.on("delete", (file) => {
         if (!(file instanceof TFile)) return;
         if (!this.isExtensionAllowed(file.extension)) return;
-        await deleteSnapshotDirForFile(this, file.path);
+        void (async () => {
+          const kept = await markHistoryDeleted(this, file.path);
+          if (kept) this.queueHistoryKeptNotice(file.name);
+        })().catch(() => {});
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("create", (file) => {
+        if (!(file instanceof TFile)) return;
+        if (!this.isExtensionAllowed(file.extension)) return;
+        void unmarkHistoryDeleted(this, file.path).catch(() => {});
+        this.scheduleHistoryReconnect(file);
       })
     );
 
@@ -288,10 +332,66 @@ export class SaveHistoryPlugin extends Plugin {
     );
   }
 
+  private scheduleHistoryReconnect(file: TFile, attempt = 0): void {
+    const existing = this.reconnectTimers.get(file.path);
+    if (existing !== undefined) window.clearTimeout(existing);
+
+    const timer = window.setTimeout(() => {
+      this.reconnectTimers.delete(file.path);
+      void (async () => {
+        const result = await tryReconnectHistory(this, file);
+        if (result) {
+          this.toast(translate("historyReconnected", { from: result.from, to: result.to }));
+          this.refreshHistoryViews();
+          return;
+        }
+        if (attempt < 2 && this.app.vault.getAbstractFileByPath(file.path)) {
+          this.scheduleHistoryReconnect(file, attempt + 1);
+        }
+      })().catch(() => {});
+    }, attempt === 0 ? 600 : 1400);
+    this.reconnectTimers.set(file.path, timer);
+  }
+
+  private queueHistoryKeptNotice(name: string): void {
+    this.pendingDeletedNoticeNames.push(name);
+    if (this.deletedNoticeTimer !== null) return;
+
+    this.deletedNoticeTimer = window.setTimeout(() => {
+      const names = this.pendingDeletedNoticeNames;
+      this.pendingDeletedNoticeNames = [];
+      this.deletedNoticeTimer = null;
+      const days = getDeletedHistoryRetentionDays(this);
+      if (names.length === 1) {
+        this.toast(translate(days > 0 ? "historyKeptAfterDelete" : "historyKeptForever", { name: names[0], days }));
+      } else {
+        this.toast(translate(days > 0 ? "historyKeptAfterDeleteMany" : "historyKeptForeverMany", { n: names.length, days }));
+      }
+    }, 600);
+  }
+
+  private refreshHistoryViews(): void {
+    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_SAVE_HISTORY);
+    for (const leaf of leaves) {
+      if (leaf.view instanceof SaveHistoryView) {
+        void leaf.view.refresh();
+      }
+    }
+  }
+
   onunload() {
     this.unregisterTabCloseListener();
     this.autosaveManager?.stop();
+    if (this.deletedNoticeTimer !== null) {
+      window.clearTimeout(this.deletedNoticeTimer);
+      this.deletedNoticeTimer = null;
+    }
+    for (const timer of this.reconnectTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.reconnectTimers.clear();
     void this.cleanupAllTempFiles();
+    void flushDeletedHistoryIndex(this).catch(() => {});
   }
 
   registerTabCloseListener() {
@@ -331,10 +431,14 @@ export class SaveHistoryPlugin extends Plugin {
     if (!this.settings.tempVersionFolder) {
       this.settings.tempVersionFolder = "Preview";
     }
+    const retention = Number(this.settings.deletedHistoryRetentionDays);
+    this.settings.deletedHistoryRetentionDays =
+      Number.isFinite(retention) && retention >= 0 ? Math.floor(retention) : 7;
     if (data && (
       !data.snapshotFolder ||
       !data.exportFolder ||
-      !data.tempVersionFolder
+      !data.tempVersionFolder ||
+      data.deletedHistoryRetentionDays === undefined
     )) {
       await this.saveSettings();
     }
