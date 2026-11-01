@@ -20,6 +20,31 @@ interface HTMLElement {
   ): HTMLElement;
 }
 
+interface Document {
+  createDiv(options?: { cls?: string; text?: string; attr?: Record<string, string> }): HTMLDivElement;
+  createSpan(options?: { cls?: string; text?: string; attr?: Record<string, string> }): HTMLSpanElement;
+  createEl<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    options?: { cls?: string; text?: string; attr?: Record<string, string> }
+  ): HTMLElementTagNameMap[K];
+  createEl(
+    tag: string,
+    options?: { cls?: string; text?: string; attr?: Record<string, string> }
+  ): HTMLElement;
+}
+
+declare function createEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  options?: { cls?: string; text?: string; attr?: Record<string, string> }
+): HTMLElementTagNameMap[K];
+declare function createEl(
+  tag: string,
+  options?: { cls?: string; text?: string; attr?: Record<string, string> }
+): HTMLElement;
+declare function createDiv(options?: { cls?: string; text?: string; attr?: Record<string, string> }): HTMLDivElement;
+declare function createSpan(options?: { cls?: string; text?: string; attr?: Record<string, string> }): HTMLSpanElement;
+declare function createFragment(callback?: (el: DocumentFragment) => void): DocumentFragment;
+
 declare module "obsidian" {
 
   export class EventRef {}
@@ -132,11 +157,38 @@ declare module "obsidian" {
     onClick(callback: () => void): this;
   }
 
+  export interface SettingDefinitionBase {
+    name: string;
+    desc?: string | DocumentFragment;
+    aliases?: string[];
+    searchable?: boolean | (() => boolean);
+    visible?: boolean | (() => boolean);
+  }
+
+  export interface SettingDefinitionRender extends SettingDefinitionBase {
+    render: (setting: Setting, group: unknown) => void | (() => void);
+    control?: never;
+    action?: never;
+  }
+
+  export interface SettingDefinitionGroup {
+    type: "group" | "list";
+    heading?: string;
+    cls?: string;
+    items?: SettingDefinitionItem[];
+    visible?: boolean | (() => boolean);
+  }
+
+  export type SettingDefinitionItem = SettingDefinitionRender | SettingDefinitionGroup;
+
   export class PluginSettingTab {
     app: App;
     plugin: Plugin;
     containerEl: HTMLElement;
     constructor(app: App, plugin: Plugin);
+    getSettingDefinitions(): SettingDefinitionItem[];
+    update?(): void;
+    refreshDomState(): void;
     display(): void;
     hide(): void;
   }
@@ -152,6 +204,7 @@ declare module "obsidian" {
   export class Plugin extends Component {
     app: App;
     addCommand(command: Command): EventRef;
+    removeCommand(commandId: string): void;
     registerInterval(id: number): number;
     registerView(type: string, viewCreator: (leaf: WorkspaceLeaf) => ItemView): void;
     loadData(): Promise<Record<string, unknown> | null>;

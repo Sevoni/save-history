@@ -1,4 +1,4 @@
-import { Modal, TFile, ItemView, WorkspaceLeaf, MarkdownRenderer, Component, setIcon, FuzzySuggestModal, Setting } from "obsidian";
+import { Modal, TFile, ItemView, WorkspaceLeaf, MarkdownRenderer, Component, setIcon, FuzzySuggestModal, Setting, type Command } from "obsidian";
 import { SaveHistoryPlugin, type GroupByMode } from "./main";
 import { listSnapshotsForFile, readSnapshotContent, deleteSnapshotFile, updateSnapshotLabel, toggleSnapshotFavorite, savePreRestoreBackup, ensureExportDir, getExportFolderPath, searchSnapshots, createSearchRegex, listDeletedHistories, deleteDeletedHistory, restoreDeletedHistory, cleanupDeletedHistories, getDeletedHistoryRetentionDays } from "./storage";
 import type { SnapshotRecord, SearchMatch, DeletedHistoryInfo } from "./storage";
@@ -304,8 +304,14 @@ class RestoreHistoryTargetModal extends FuzzySuggestModal<TFile> {
   }
 }
 
-export function registerCommands(plugin: SaveHistoryPlugin, versioning: Versioning) {
-  plugin.addCommand?.({
+export function registerCommands(plugin: SaveHistoryPlugin, versioning: Versioning): string[] {
+  const commandIds: string[] = [];
+  const addCommand = (command: Command) => {
+    commandIds.push(command.id);
+    plugin.addCommand?.(command);
+  };
+
+  addCommand({
     id: "save-now",
     name: translate("cmdSaveNow"),
     callback: () => { void (async () => {
@@ -326,7 +332,7 @@ export function registerCommands(plugin: SaveHistoryPlugin, versioning: Versioni
     })(); },
   });
 
-  plugin.addCommand?.({
+  addCommand({
     id: "restore",
     name: translate("cmdRestore"),
     callback: () => {
@@ -339,7 +345,7 @@ export function registerCommands(plugin: SaveHistoryPlugin, versioning: Versioni
     },
   });
 
-  plugin.addCommand?.({
+  addCommand({
     id: "open-sidebar",
     name: translate("cmdOpenSidebar"),
     callback: () => { void (async () => {
@@ -360,7 +366,7 @@ export function registerCommands(plugin: SaveHistoryPlugin, versioning: Versioni
     })(); },
   });
 
-  plugin.addCommand?.({
+  addCommand({
     id: "restore-last-backup",
     name: translate("cmdRestoreLastBackup"),
     callback: () => { void (async () => {
@@ -393,7 +399,7 @@ export function registerCommands(plugin: SaveHistoryPlugin, versioning: Versioni
       })(); },
   });
 
-  plugin.addCommand?.({
+  addCommand({
     id: "search-all-versions",
     name: translate("searchSnapshotsCmd"),
     callback: () => {
@@ -401,13 +407,15 @@ export function registerCommands(plugin: SaveHistoryPlugin, versioning: Versioni
     },
   });
 
-  plugin.addCommand?.({
+  addCommand({
     id: "open-deleted-histories",
     name: translate("cmdOpenDeletedHistories"),
     callback: () => {
       new DeletedHistoriesModal(plugin.app, plugin).open();
     },
   });
+
+  return commandIds;
 }
 
 export class SaveHistoryView extends ItemView {
@@ -423,7 +431,7 @@ export class SaveHistoryView extends ItemView {
     this.plugin = plugin;
     this.versioning = versioning;
 
-    this.plugin.registerEvent(
+    this.registerEvent(
       this.plugin.app.workspace.on("file-open", () => void this.refresh())
     );
   }
@@ -455,9 +463,9 @@ export class SaveHistoryView extends ItemView {
 
     const doc = activeDocument!;
 
-    const gearBtn = headerRow.createEl("span", { text: "\u2699", cls: "sh-gear-btn" });
+    const gearBtn = headerRow.createSpan({ text: "\u2699", cls: "sh-gear-btn" });
 
-    const settingsDropdown = doc.createElement("div");
+    const settingsDropdown = createDiv();
     settingsDropdown.dataset.saveHistoryDropdown = "";
     settingsDropdown.classList.add("sh-dropdown", "sh-settings-dropdown");
 
@@ -808,12 +816,12 @@ export class SaveHistoryView extends ItemView {
 
           const groupHeader = groupEl.createDiv({ cls: "sh-group-header" });
 
-          const chevron = groupHeader.createEl("span", { text: isCollapsed ? "\u25B8 " : "\u25BE ", cls: "sh-group-chevron" });
+          const chevron = groupHeader.createSpan({ text: isCollapsed ? "\u25B8 " : "\u25BE ", cls: "sh-group-chevron" });
 
-          const groupTitle = groupHeader.createEl("span", { cls: "sh-group-title" });
+          const groupTitle = groupHeader.createSpan({ cls: "sh-group-title" });
           groupTitle.textContent = group.label;
 
-          groupHeader.createEl("span", { text: ` (${group.snapshots.length})`, cls: "sh-group-count" });
+          groupHeader.createSpan({ text: ` (${group.snapshots.length})`, cls: "sh-group-count" });
 
           const itemsEl = groupEl.createDiv({ cls: "sh-group-items" });
           if (isCollapsed) {
@@ -878,7 +886,7 @@ export class SaveHistoryView extends ItemView {
         if (!curFile) return;
         actions.empty();
 
-        actions.createEl("span", { text: translate("deleteBackup"), cls: "sh-backup-confirm-text" });
+        actions.createSpan({ text: translate("deleteBackup"), cls: "sh-backup-confirm-text" });
 
         const yesBtn = actions.createEl("button", { text: translate("yes"), cls: "sh-delete-yes-btn" });
         yesBtn.onclick = async (ev) => {
@@ -983,7 +991,7 @@ export class SaveHistoryView extends ItemView {
       }
 
       const nameLeft = nameRow.createDiv({ cls: "sh-snapshot-name-left" });
-      const label = nameLeft.createEl("span", { cls: "sh-snapshot-label" });
+      const label = nameLeft.createSpan({ cls: "sh-snapshot-label" });
       label.textContent = snap.name;
 
       if (snap.favorite) {
@@ -991,7 +999,7 @@ export class SaveHistoryView extends ItemView {
       }
 
       if (selectionLabel) {
-        nameRow.createEl("span", { text: ` [${selectionLabel}]`, cls: "sh-snapshot-sel-label" });
+        nameRow.createSpan({ text: ` [${selectionLabel}]`, cls: "sh-snapshot-sel-label" });
       }
 
       if (this.bulkDeleteMode) {
@@ -1010,11 +1018,11 @@ export class SaveHistoryView extends ItemView {
       }
 
       if (!this.diffMode && !this.bulkDeleteMode) {
-        const dotsBtn = nameRow.createEl("span", { text: "\u22EE", cls: "sh-snapshot-dots" });
+        const dotsBtn = nameRow.createSpan({ text: "\u22EE", cls: "sh-snapshot-dots" });
         dotsBtn.title = translate("moreActions");
 
         const doc = activeDocument!;
-        const dropdown = doc.createElement("div");
+        const dropdown = createDiv();
         dropdown.dataset.saveHistoryDropdown = "";
         dropdown.classList.add("sh-dropdown");
 
@@ -1107,7 +1115,7 @@ export class SaveHistoryView extends ItemView {
 
             const blob = new Blob([snapContent.content], { type: "text/plain;charset=utf-8" });
             const url = URL.createObjectURL(blob);
-            const a = doc.createElement("a");
+            const a = createEl("a");
             a.href = url;
             a.download = defaultName;
             doc.body.appendChild(a);
@@ -1185,7 +1193,7 @@ export class SaveHistoryView extends ItemView {
 
       const controls = meta.createDiv({ cls: "sh-inline-controls" });
 
-      const okBtn = controls.createEl("span", { cls: "sh-inline-ok" });
+      const okBtn = controls.createSpan({ cls: "sh-inline-ok" });
       setIcon(okBtn, "checkmark");
       okBtn.title = translate("save");
       okBtn.onclick = async (ev) => {
@@ -1193,7 +1201,7 @@ export class SaveHistoryView extends ItemView {
         await saveLabel();
       };
 
-      const cancelBtn = controls.createEl("span", { cls: "sh-inline-cancel" });
+      const cancelBtn = controls.createSpan({ cls: "sh-inline-cancel" });
       setIcon(cancelBtn, "cross");
       cancelBtn.title = translate("cancel");
       cancelBtn.onclick = (ev) => {
@@ -1463,10 +1471,10 @@ export class SaveHistoryView extends ItemView {
           const isCollapsed = !!this.plugin.settings.collapsedGroups[groupKey];
           const groupEl = listContainer.createDiv({ cls: "sh-group" });
           const groupHeader = groupEl.createDiv({ cls: "sh-group-header" });
-          const chevron = groupHeader.createEl("span", { text: isCollapsed ? "\u25B8 " : "\u25BE ", cls: "sh-group-chevron" });
-          const groupTitle = groupHeader.createEl("span", { cls: "sh-group-title" });
+          const chevron = groupHeader.createSpan({ text: isCollapsed ? "\u25B8 " : "\u25BE ", cls: "sh-group-chevron" });
+          const groupTitle = groupHeader.createSpan({ cls: "sh-group-title" });
           groupTitle.textContent = group.label;
-          groupHeader.createEl("span", { text: ` (${group.snapshots.length})`, cls: "sh-group-count" });
+          groupHeader.createSpan({ text: ` (${group.snapshots.length})`, cls: "sh-group-count" });
           const itemsEl = groupEl.createDiv({ cls: "sh-group-items" });
           if (isCollapsed) itemsEl.classList.add("is-collapsed");
           groupHeader.onclick = async () => {
@@ -1513,7 +1521,7 @@ export class SaveHistoryView extends ItemView {
         const curFile = this.plugin.getActiveFile();
         if (!curFile) return;
         actions.empty();
-        actions.createEl("span", { text: translate("deleteBackup"), cls: "sh-backup-confirm-text" });
+        actions.createSpan({ text: translate("deleteBackup"), cls: "sh-backup-confirm-text" });
         const yesBtn = actions.createEl("button", { text: translate("yes"), cls: "sh-delete-yes-btn" });
         yesBtn.onclick = async (ev) => {
           ev.stopPropagation();
@@ -1593,14 +1601,14 @@ class RestoreVersionModal extends Modal {
       const meta = row.createDiv({ cls: "sh-restore-meta" });
 
       const nameRow = meta.createDiv({ cls: "sh-restore-name-row" });
-      const nameLabel = nameRow.createEl("span", { cls: "sh-restore-name" });
+      const nameLabel = nameRow.createSpan({ cls: "sh-restore-name" });
       nameLabel.textContent = snap.name || translate("unnamed");
 
       if (snap.favorite) {
         nameRow.createSpan({ text: "\u2605", cls: "sh-snapshot-star" });
       }
 
-      const timeLabel = meta.createEl("span", { cls: "sh-restore-time" });
+      const timeLabel = meta.createSpan({ cls: "sh-restore-time" });
       const d = new Date(snap.timestamp);
       timeLabel.textContent = `${d.toLocaleDateString(getLocale())} ${d.toLocaleTimeString()}`;
 
@@ -1672,12 +1680,12 @@ class DiffModal extends Modal {
 
     const infoRow = el.createDiv({ cls: "sh-diff-info-row" });
 
-    const oldTag = infoRow.createEl("span", { cls: "sh-diff-tag sh-diff-tag-old" });
+    const oldTag = infoRow.createSpan({ cls: "sh-diff-tag sh-diff-tag-old" });
     oldTag.textContent = `${this.snapOld.name} \u2014 ${oldDate.toLocaleDateString(getLocale())} ${oldDate.toLocaleTimeString()}`;
 
-    infoRow.createEl("span", { text: "\u2192", cls: "sh-diff-arrow" });
+    infoRow.createSpan({ text: "\u2192", cls: "sh-diff-arrow" });
 
-    const newTag = infoRow.createEl("span", { cls: "sh-diff-tag sh-diff-tag-new" });
+    const newTag = infoRow.createSpan({ cls: "sh-diff-tag sh-diff-tag-new" });
     newTag.textContent = `${this.snapNew.name} \u2014 ${newDate.toLocaleDateString(getLocale())} ${newDate.toLocaleTimeString()}`;
 
     const diff = computeDiff(this.contentOld, this.contentNew);
@@ -1689,14 +1697,14 @@ class DiffModal extends Modal {
     if (added === 0 && removed === 0 && changed === 0) {
       stats.textContent = translate("noDifferences");
     } else {
-      if (added > 0) stats.createEl("span", { text: translate("added", { n: added }), cls: "sh-diff-stats-added" });
+      if (added > 0) stats.createSpan({ text: translate("added", { n: added }), cls: "sh-diff-stats-added" });
       if (removed > 0) {
-        if (added > 0) stats.createEl("span", { text: "  " });
-        stats.createEl("span", { text: translate("removed", { n: removed }), cls: "sh-diff-stats-removed" });
+        if (added > 0) stats.createSpan({ text: "  " });
+        stats.createSpan({ text: translate("removed", { n: removed }), cls: "sh-diff-stats-removed" });
       }
       if (changed > 0) {
-        if (added > 0 || removed > 0) stats.createEl("span", { text: "  " });
-        stats.createEl("span", { text: translate("changed", { n: changed }), cls: "sh-diff-stats-changed" });
+        if (added > 0 || removed > 0) stats.createSpan({ text: "  " });
+        stats.createSpan({ text: translate("changed", { n: changed }), cls: "sh-diff-stats-changed" });
       }
     }
 
@@ -1814,10 +1822,10 @@ async function appendDiffRow(
     const wrapper = textCol.createDiv({ cls: "sh-raw-text" });
     for (const edit of line.interleaved!) {
       if (edit.type === "equal") {
-        wrapper.createEl("span", { text: edit.text });
+        wrapper.createSpan({ text: edit.text });
       } else {
         const cls = edit.type === "add" ? "sh-diff-char-add" : "sh-diff-char-remove";
-        const span = wrapper.createEl("span", { cls });
+        const span = wrapper.createSpan({ cls });
         span.textContent = edit.text;
       }
     }
@@ -1828,14 +1836,14 @@ async function appendDiffRow(
     let lastIdx = 0;
     for (const range of ranges) {
       if (range.start > lastIdx) {
-        wrapper.createEl("span", { text: line.text.slice(lastIdx, range.start) });
+        wrapper.createSpan({ text: line.text.slice(lastIdx, range.start) });
       }
-      const span = wrapper.createEl("span", { cls: charCls });
+      const span = wrapper.createSpan({ cls: charCls });
       span.textContent = line.text.slice(range.start, range.end);
       lastIdx = range.end;
     }
     if (lastIdx < line.text.length) {
-      wrapper.createEl("span", { text: line.text.slice(lastIdx) });
+      wrapper.createSpan({ text: line.text.slice(lastIdx) });
     }
   } else if (line.text.length > 0) {
     const ext = sourcePath.split(".").pop()?.toLowerCase() || "";
@@ -1844,11 +1852,11 @@ async function appendDiffRow(
         const resolved = await resolveImagesInMarkdown(component as unknown as SaveHistoryPlugin, line.text, sourcePath);
         await MarkdownRenderer.render(app, resolved, textCol, sourcePath, component);
       } catch {
-        const span = textCol.createEl("span", { cls: "sh-raw-text" });
+        const span = textCol.createSpan({ cls: "sh-raw-text" });
         span.textContent = line.text;
       }
     } else {
-      const span = textCol.createEl("span", { cls: "sh-raw-text" });
+      const span = textCol.createSpan({ cls: "sh-raw-text" });
       span.textContent = line.text;
     }
   }
@@ -1986,7 +1994,7 @@ export class SearchSnapshotsModal extends Modal {
       attr: { type: "text", placeholder: translate("searchInputPlaceholder") },
     });
 
-    const clearBtn = inputWrapper.createEl("span", { text: "\u2715", cls: "sh-search-clear-btn" });
+    const clearBtn = inputWrapper.createSpan({ text: "\u2715", cls: "sh-search-clear-btn" });
     clearBtn.onclick = () => {
       this.inputEl.value = "";
       this.query = "";
@@ -2125,7 +2133,7 @@ window.clearTimeout(this.debounceTimer);
       if (match.index > lastIndex) {
         container.createSpan({ text: text.slice(lastIndex, match.index) });
       }
-      container.createEl("span", { text: match[0], cls: "sh-search-highlight" });
+      container.createSpan({ text: match[0], cls: "sh-search-highlight" });
       lastIndex = match.index + match[0].length;
       if (match.index === regex.lastIndex) regex.lastIndex++;
     }
@@ -2180,7 +2188,7 @@ window.clearTimeout(this.debounceTimer);
           matchNav.classList.remove("sh-search-match-nav-hidden");
           matchNav.empty();
 
-          const counter = matchNav.createEl("span", { cls: "sh-search-match-counter" });
+          const counter = matchNav.createSpan({ cls: "sh-search-match-counter" });
           const prevBtn = matchNav.createEl("button", { text: "\u25C0", cls: "sh-search-match-btn" });
           const nextBtn = matchNav.createEl("button", { text: "\u25B6", cls: "sh-search-match-btn" });
 
@@ -2276,14 +2284,14 @@ function highlightInDom(container: HTMLElement, query: string) {
     const text = node.textContent;
     regex.lastIndex = 0;
 
-    const fragment = doc.createDocumentFragment();
+    const fragment = createFragment();
     let lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(text)) !== null) {
       if (match.index > lastIndex) {
         fragment.appendChild(doc.createTextNode(text.slice(lastIndex, match.index)));
       }
-      const highlight = doc.createElement("span");
+      const highlight = createSpan();
       highlight.className = "sh-search-highlight";
       highlight.textContent = match[0];
       fragment.appendChild(highlight);

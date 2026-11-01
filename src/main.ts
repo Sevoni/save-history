@@ -58,6 +58,7 @@ export class SaveHistoryPlugin extends Plugin {
   private pendingDeletedNoticeNames: string[] = [];
   private deletedNoticeTimer: number | null = null;
   private reconnectTimers: Map<string, number> = new Map();
+  private registeredCommandIds: string[] = [];
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -74,7 +75,7 @@ export class SaveHistoryPlugin extends Plugin {
       (leaf) => new PreviewTabView(leaf, this)
     );
 
-    registerCommands(this, this.versioning);
+    this.registeredCommandIds = registerCommands(this, this.versioning);
 
     this.autosaveManager = new AutosaveManager(this, this.versioning);
     this.autosaveManager.start();
@@ -271,7 +272,7 @@ export class SaveHistoryPlugin extends Plugin {
         menu.addItem((item: MenuItem) => {
           item.setTitle(translate("importVersions")).setIcon("upload").onClick(() => {
             const doc = activeDocument!;
-            const input = doc.createElement("input");
+            const input = createEl("input");
             input.type = "file";
             input.multiple = true;
             input.classList.add("sh-import-input");
@@ -532,7 +533,10 @@ export class SaveHistoryPlugin extends Plugin {
   }
 
   refreshCommands(): void {
-    registerCommands(this, this.versioning);
+    for (const id of this.registeredCommandIds) {
+      this.removeCommand?.(id);
+    }
+    this.registeredCommandIds = registerCommands(this, this.versioning);
   }
 
   toast(message: string) {
